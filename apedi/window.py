@@ -32,6 +32,7 @@ SPLIT_SAVE_DELAY_MS = 500
 
 # Debounce for re-diffing the buffer against HEAD after a keystroke.
 GIT_MARKS_DELAY_MS = 300
+AI_SPARKLES = "✨  "
 
 
 def _likely_snap_confinement_block(path: Path) -> bool:
@@ -183,9 +184,8 @@ class EditorTab(Gtk.Paned):
         )
 
     def _wire_selection_menu(self) -> None:
-        """Right-click menu: the split commands always, Normalize Whitespace only
-        while something is selected, since that is the scope it acts on."""
         self._selection_menu = Gio.Menu()
+        ai_menu = Gio.Menu()
         self._html_menu = Gio.Menu()
         self._file_menu = Gio.Menu()
         split_menu = Gio.Menu()
@@ -194,16 +194,34 @@ class EditorTab(Gtk.Paned):
         split_menu.append(_("Join Editor Groups"), "win.join-groups")
         menu = Gio.Menu()
         menu.append_section(None, self._selection_menu)
+        menu.append_section(None, ai_menu)
         menu.append_section(None, self._html_menu)
         menu.append_section(None, self._file_menu)
         menu.append_section(None, split_menu)
         self.view.set_extra_menu(menu)
 
+        def run_ai(_action, _parameter, translate: bool) -> None:
+            window = self.get_root()
+            if isinstance(window, EditorWindow):
+                window._run_plus_action(translate=translate, tab=self)
+
+        ai_actions = Gio.SimpleActionGroup()
+        for name, translate in (("translate", True), ("explain", False)):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", run_ai, translate)
+            ai_actions.add_action(action)
+        self.view.insert_action_group("tab-ai", ai_actions)
+
         def sync(*_args: object) -> None:
             self._selection_menu.remove_all()
-            if self.buffer.get_has_selection():
+            ai_menu.remove_all()
+            has_selection = self.buffer.get_has_selection()
+            if has_selection:
                 self._selection_menu.append(_("Normalize Whitespace"), "win.normalize")
-                self._selection_menu.append(_("Explain Selection with AI…"), "win.ai-explain")
+            if self.is_markdown():
+                ai_menu.append(AI_SPARKLES + _("Translate with AI…"), "tab-ai.translate")
+            if has_selection:
+                ai_menu.append(AI_SPARKLES + _("Explain Selection with AI…"), "tab-ai.explain")
 
         def sync_html(*_args: object) -> None:
             self._html_menu.remove_all()
@@ -217,11 +235,23 @@ class EditorTab(Gtk.Paned):
                 self._file_menu.append(_("Copy File Path"), "win.copy-file-path")
 
         self.connect_buffer("notify::has-selection", sync)
+        self.connect_buffer("notify::language", sync)
+        self.connect_buffer("notify::path-str", sync)
         self.connect_buffer("notify::path-str", sync_html)
         self.connect_buffer("notify::path-str", sync_file)
         sync()
         sync_html()
         sync_file()
+
+    def is_markdown(self) -> bool:
+        if is_markdown_path(self.buffer.path):
+            return True
+        language = self.buffer.get_language()
+        return language is not None and language.get_id() in {"markdown", "apedi-markdown"}
+
+    def selected_text(self) -> str:
+        bounds = self.buffer.get_selection_bounds()
+        return self.buffer.get_text(*bounds, False) if bounds else ""
 
     def _rewire_monitor(self) -> None:
         if self._monitor is not None:
@@ -604,8 +634,8 @@ class EditorWindow(Gtk.ApplicationWindow):
         groups_section.append_submenu(_("View"), view_menu)
 
         plus_menu = Gio.Menu()
-        plus_menu.append(_("Translate Markdown…"), "win.ai-translate")
-        plus_menu.append(_("Explain Selection with AI…"), "win.ai-explain")
+        plus_menu.append(AI_SPARKLES + _("Translate with AI…"), "win.ai-translate")
+        plus_menu.append(AI_SPARKLES + _("Explain Selection with AI…"), "win.ai-explain")
         plus_menu.append(_("Apedi Plus Settings…"), "win.plus-settings")
         groups_section.append_submenu(_("Apedi Plus"), plus_menu)
         menu.append_section(None, groups_section)
@@ -690,6 +720,14 @@ class EditorWindow(Gtk.ApplicationWindow):
         self.vpaned.set_hexpand(True)
         self.vpaned.set_vexpand(True)
         vbox.append(self.vpaned)
+
+        self._ai_progress = Gtk.Box(spacing=8, margin_start=10, margin_end=10,
+                                    margin_top=6, margin_bottom=6, visible=False)
+        self._ai_spinner = Gtk.Spinner()
+        self._ai_progress_label = Gtk.Label(xalign=0, wrap=True)
+        self._ai_progress.append(self._ai_spinner)
+        self._ai_progress.append(self._ai_progress_label)
+        vbox.append(self._ai_progress)
 
         self.status_bar = Gtk.Statusbar()
         self.status_ctx = self.status_bar.get_context_id("main")
@@ -1567,13 +1605,7 @@ class EditorWindow(Gtk.ApplicationWindow):
 
     def _selected_text(self) -> str:
         tab = self.current_tab()
-        if tab is None:
-            return ""
-        bounds = tab.buffer.get_selection_bounds()
-        if not bounds:
-            return ""
-        start, end = bounds
-        text = tab.buffer.get_text(start, end, False)
+        text = tab.selected_text() if tab else ""
         if "\n" in text or len(text) > 256:
             return ""
         return text
@@ -1996,32 +2028,27 @@ class EditorWindow(Gtk.ApplicationWindow):
             return
         tab.set_preview_visible(not tab.preview_visible)
 
-    def _is_markdown_tab(self, tab: "EditorTab") -> bool:
-        path = tab.buffer.path
-        if is_markdown_path(path):
-            return True
-        lang = tab.buffer.get_language()
-        return lang is not None and lang.get_id() in {"markdown", "apedi-markdown"}
-
-    def _run_plus_action(self, *, translate: bool) -> None:
+    def _run_plus_action(self, *, translate: bool, tab: EditorTab | None = None) -> None:
         from . import plus, plus_secrets
         from .plus_ui import LANGUAGES, background, error_message, user_language
 
+        title = _("Translate with AI") if translate else _("Explain Selection with AI")
         if self._plus_busy:
-            self._set_status(_("An AI request is already in progress."))
+            self._alert(title, _("An AI request is already in progress."))
             return
         if plus.installed_version() is None:
-            self.action_preferences(show_plus=True)
+            self._offer_plus_settings(title, error_message(plus.PlusError("missing")))
             return
-        tab = self.current_tab()
-        if tab is None or (translate and not self._is_markdown_tab(tab)):
-            self._set_status(_("Open a Markdown document to translate it.") if translate
-                             else _("Select a topic to explain."))
+        tab = tab if tab is not None else self.current_tab()
+        if tab is None or (translate and not tab.is_markdown()):
+            self._alert(title, _("Open a Markdown document to translate it.") if translate
+                        else _("Select a topic to explain."))
             return
-        text = tab.buffer.get_full_text() if translate else self._selected_text()
+        selection = tab.selected_text()
+        text = tab.buffer.get_full_text() if translate and not selection else selection
         if not text.strip():
-            self._set_status(_("There is no text to send.") if translate
-                             else _("Select a topic to explain."))
+            self._alert(title, _("There is no text to send.") if translate
+                        else _("Select a topic to explain."))
             return
         path = tab.buffer.path or tab.buffer.suggested_path
         provider, provider_label, _env = next(
@@ -2049,12 +2076,13 @@ class EditorWindow(Gtk.ApplicationWindow):
 
         def done(result, error):
             self._plus_busy = False
+            self._ai_spinner.stop()
+            self._ai_progress.set_visible(False)
             if self.get_application() is None:
                 return
             if error is not None:
-                self._set_status(error_message(error))
                 if isinstance(error, plus.PlusError) and str(error) == "provider-key":
-                    self.action_preferences(show_plus=True)
+                    self._offer_plus_settings(title, error_message(error))
                 else:
                     self._alert(_("AI request failed"), error_message(error))
                 return
@@ -2074,17 +2102,30 @@ class EditorWindow(Gtk.ApplicationWindow):
             if not accept or self._plus_busy:
                 return
             self._plus_busy = True
-            self._set_status(_("Waiting for {provider}…").format(provider=provider_label))
+            message = _("Waiting for {provider}…").format(provider=provider_label)
+            self._ai_progress_label.set_text(message)
+            self._ai_spinner.start()
+            self._ai_progress.set_visible(True)
+            if hasattr(self._ai_progress_label, "announce"):
+                self._ai_progress_label.announce(message, Gtk.AccessibleAnnouncementPriority.MEDIUM)
             background(work, done)
 
         self._confirm_async(
-            _("Translate Markdown") if translate else _("Explain Selection with AI"),
-            (_("Send this document directly to {provider}?") if translate
-             else _("Send the selected text directly to {provider}?")).format(provider=provider_label),
+            title,
+            (_("Send the selected text directly to {provider}?") if selection
+             else _("Send this document directly to {provider}?")).format(provider=provider_label),
             confirmed,
             confirm_label=_("Translate") if translate else _("Explain"),
             cancel_label=_("Cancel"),
         )
+
+    def _offer_plus_settings(self, title: str, message: str) -> None:
+        def open_settings(accept):
+            if accept:
+                self.action_preferences(show_plus=True)
+
+        self._confirm_async(title, message, open_settings,
+                            confirm_label=_("Open Apedi Plus Settings"), cancel_label=_("Cancel"))
 
     # ---------- markdown outline ----------
 
@@ -2098,7 +2139,7 @@ class EditorWindow(Gtk.ApplicationWindow):
 
         self._outline_timer_id = None
         tab = self.current_tab()
-        show = bool(self.settings.show_outline) and tab is not None and self._is_markdown_tab(tab)
+        show = bool(self.settings.show_outline) and tab is not None and tab.is_markdown()
         if show:
             self.outline.set_headings(markdown_headings(tab.buffer.get_full_text()))
             show = self.outline.has_headings()
@@ -2125,7 +2166,7 @@ class EditorWindow(Gtk.ApplicationWindow):
     def _export_markdown(self, kind: str) -> None:
         """Save the current markdown tab as a standalone HTML page or a PDF."""
         tab = self.current_tab()
-        if tab is None or not self._is_markdown_tab(tab):
+        if tab is None or not tab.is_markdown():
             self._set_status(_("Export works on Markdown files"))
             return
         source = tab.buffer.path
@@ -2171,7 +2212,7 @@ class EditorWindow(Gtk.ApplicationWindow):
             return
         if tab.preview_visible:
             return
-        if not self._is_markdown_tab(tab):
+        if not tab.is_markdown():
             return
         from .markdown_preview import AVAILABLE
 
@@ -2525,8 +2566,8 @@ class EditorWindow(Gtk.ApplicationWindow):
         (_("Toggle Markdown Outline"), "win.toggle-outline"),
         (_("Export Markdown as HTML…"), "win.export-html"),
         (_("Export Markdown as PDF…"), "win.export-pdf"),
-        (_("Translate Markdown…"), "win.ai-translate"),
-        (_("Explain Selection with AI…"), "win.ai-explain"),
+        (AI_SPARKLES + _("Translate with AI…"), "win.ai-translate"),
+        (AI_SPARKLES + _("Explain Selection with AI…"), "win.ai-explain"),
         (_("Apedi Plus Settings…"), "win.plus-settings"),
         (_("Toggle Word Wrap"), "win.toggle-wrap"),
         (_("Toggle Line Numbers"), "win.toggle-line-numbers"),

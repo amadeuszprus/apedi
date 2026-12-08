@@ -997,8 +997,8 @@ msgstr "Zapisano klucz API."
 msgid "API key removed."
 msgstr "Usunięto klucz API."
 
-msgid "Translate Markdown…"
-msgstr "Przetłumacz Markdown…"
+msgid "Translate with AI…"
+msgstr "Przetłumacz z AI…"
 
 msgid "Explain Selection with AI…"
 msgstr "Wyjaśnij zaznaczenie z AI…"
@@ -1027,8 +1027,8 @@ msgstr "Wyjaśnienie jest gotowe."
 msgid "Waiting for {provider}…"
 msgstr "Oczekiwanie na odpowiedź od {provider}…"
 
-msgid "Translate Markdown"
-msgstr "Przetłumacz Markdown"
+msgid "Translate with AI"
+msgstr "Przetłumacz z AI"
 
 msgid "Explain Selection with AI"
 msgstr "Wyjaśnij zaznaczenie z AI"
@@ -1044,3 +1044,6 @@ msgstr "Przetłumacz"
 
 msgid "Explain"
 msgstr "Wyjaśnij"
+
+msgid "Open Apedi Plus Settings"
+msgstr "Otwórz ustawienia Apedi Plus"
