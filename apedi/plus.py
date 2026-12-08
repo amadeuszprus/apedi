@@ -14,6 +14,7 @@ from types import ModuleType
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from . import __version__
 from .settings import CONFIG_DIR
 
 
@@ -46,12 +47,14 @@ def package_path() -> Path:
 
 
 def _fetch(request: Request, limit: int) -> bytes:
+    request.add_header("User-Agent", f"Apedi/{__version__}")
     try:
         with build_opener(_NoRedirect()).open(request, timeout=15) as response:
             data = response.read(limit + 1)
     except HTTPError as exc:
+        license_denied = exc.code in (401, 403) and exc.headers.get_content_type() == "application/json"
         exc.close()
-        if exc.code in (401, 403):
+        if license_denied:
             raise PlusError("license") from None
         raise PlusError("download") from None
     except OSError:
