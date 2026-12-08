@@ -16,6 +16,7 @@ dependencies = [
     "pathspec>=0.12",
     "markdown>=3.5",
     "pymdown-extensions>=10,<11",
+    "cryptography>=41",
 ]
 
 [project.scripts]

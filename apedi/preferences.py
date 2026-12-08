@@ -43,6 +43,8 @@ class PreferencesDialog(Gtk.Window):
         parent: Gtk.Window,
         settings: Settings,
         on_changed: Callable[[Settings], None],
+        *,
+        show_plus: bool = False,
     ) -> None:
         super().__init__(
             title=_("Preferences"),
@@ -67,8 +69,19 @@ class PreferencesDialog(Gtk.Window):
         notebook.append_page(self._build_files_page(),      Gtk.Label(label=_("Files")))
         notebook.append_page(self._build_sidebar_page(),    Gtk.Label(label=_("Sidebar")))
         notebook.append_page(self._build_system_page(),     Gtk.Label(label=_("System")))
+        plus_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        plus_index = notebook.append_page(plus_page, Gtk.Label(label=_("Apedi Plus")))
+
+        def load_plus(_notebook, page, _index):
+            if page is plus_page and plus_page.get_first_child() is None:
+                from .plus_ui import PlusSettings
+                plus_page.append(PlusSettings(self.settings, self.on_changed))
+
+        notebook.connect("switch-page", load_plus)
 
         self.set_child(notebook)
+        if show_plus:
+            notebook.set_current_page(plus_index)
         self._suspend = False
 
     # ---------- pages ----------

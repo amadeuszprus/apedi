@@ -203,6 +203,7 @@ class EditorTab(Gtk.Paned):
             self._selection_menu.remove_all()
             if self.buffer.get_has_selection():
                 self._selection_menu.append(_("Normalize Whitespace"), "win.normalize")
+                self._selection_menu.append(_("Explain Selection with AI…"), "win.ai-explain")
 
         def sync_html(*_args: object) -> None:
             self._html_menu.remove_all()
@@ -428,7 +429,8 @@ class EditorTab(Gtk.Paned):
             if self._minimap is not None:
                 self._minimap.set_visible(False)
             text = self.buffer.get_full_text()
-            base = self.buffer.path.parent if self.buffer.path else None
+            path = self.buffer.path or self.buffer.suggested_path
+            base = path.parent if path else None
             preview.update(text, base)
             preview.flush()
             self._request_split_ratio()
@@ -446,7 +448,8 @@ class EditorTab(Gtk.Paned):
         if not self.preview_visible or self.preview is None:
             return
         text = self.buffer.get_full_text()
-        base = self.buffer.path.parent if self.buffer.path else None
+        path = self.buffer.path or self.buffer.suggested_path
+        base = path.parent if path else None
         self.preview.update(text, base)
 
 
@@ -459,6 +462,7 @@ class EditorWindow(Gtk.ApplicationWindow):
         self._deferred_init_done = False
         self._projects_restored = False
         self._adding_tab = False
+        self._plus_busy = False
         self.set_title("Apedi")
         self._git = GitTracker()
         self._git.on_repo_changed = self._on_repo_changed
@@ -598,6 +602,12 @@ class EditorWindow(Gtk.ApplicationWindow):
         groups_section = Gio.Menu()
         groups_section.append_submenu(_("Edit"), edit_menu)
         groups_section.append_submenu(_("View"), view_menu)
+
+        plus_menu = Gio.Menu()
+        plus_menu.append(_("Translate Markdown…"), "win.ai-translate")
+        plus_menu.append(_("Explain Selection with AI…"), "win.ai-explain")
+        plus_menu.append(_("Apedi Plus Settings…"), "win.plus-settings")
+        groups_section.append_submenu(_("Apedi Plus"), plus_menu)
         menu.append_section(None, groups_section)
 
         prefs_section = Gio.Menu()
@@ -910,6 +920,9 @@ class EditorWindow(Gtk.ApplicationWindow):
             ("toggle-dark", self.action_toggle_dark),
             ("command-palette", self.action_command_palette),
             ("preferences", self.action_preferences),
+            ("plus-settings", lambda *_: self.action_preferences(show_plus=True)),
+            ("ai-translate", lambda *_: self._run_plus_action(translate=True)),
+            ("ai-explain", lambda *_: self._run_plus_action(translate=False)),
             ("open-project", self.action_open_project),
             ("toggle-sidebar", self.action_toggle_sidebar),
             ("toggle-terminal", self.action_toggle_terminal),
@@ -1255,7 +1268,7 @@ class EditorWindow(Gtk.ApplicationWindow):
             if tab.buffer.get_modified():
                 name = "• " + name
             label.set_text(name)
-            tooltip = str(tab.buffer.path) if tab.buffer.path else "Untitled"
+            tooltip = str(tab.buffer.path) if tab.buffer.path else tab.buffer.display_name()
             label.set_tooltip_text(tooltip)
 
         tab.connect_buffer("notify::path-str", update)
@@ -1438,6 +1451,11 @@ class EditorWindow(Gtk.ApplicationWindow):
         dialog.set_title("Save As")
         if tab.buffer.path:
             dialog.set_initial_file(Gio.File.new_for_path(str(tab.buffer.path)))
+        elif tab.buffer.suggested_path:
+            target = tab.buffer.suggested_path
+            dialog.set_initial_name(target.name)
+            if target.is_absolute():
+                dialog.set_initial_folder(Gio.File.new_for_path(str(target.parent)))
         dialog.save(self, None, lambda d, r: self._on_save_as_response(tab, d, r))
 
     def _on_save_as_response(self, tab: EditorTab, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
@@ -1985,6 +2003,89 @@ class EditorWindow(Gtk.ApplicationWindow):
         lang = tab.buffer.get_language()
         return lang is not None and lang.get_id() in {"markdown", "apedi-markdown"}
 
+    def _run_plus_action(self, *, translate: bool) -> None:
+        from . import plus, plus_secrets
+        from .plus_ui import LANGUAGES, background, error_message, user_language
+
+        if self._plus_busy:
+            self._set_status(_("An AI request is already in progress."))
+            return
+        if plus.installed_version() is None:
+            self.action_preferences(show_plus=True)
+            return
+        tab = self.current_tab()
+        if tab is None or (translate and not self._is_markdown_tab(tab)):
+            self._set_status(_("Open a Markdown document to translate it.") if translate
+                             else _("Select a topic to explain."))
+            return
+        text = tab.buffer.get_full_text() if translate else self._selected_text()
+        if not text.strip():
+            self._set_status(_("There is no text to send.") if translate
+                             else _("Select a topic to explain."))
+            return
+        path = tab.buffer.path or tab.buffer.suggested_path
+        provider, provider_label, _env = next(
+            (item for item in plus.PROVIDERS if item[0] == self.settings.ai_provider),
+            plus.PROVIDERS[1],
+        )
+        language = user_language(self.settings)
+        if translate and self.settings.ai_translation_language in LANGUAGES:
+            language = self.settings.ai_translation_language
+        if translate:
+            name = Path(f"{path.stem if path else 'translation'}.{language}.md")
+            output_path = path.with_name(name.name) if path else name
+        else:
+            output_path = Path("explanation.md")
+
+        def work():
+            module = plus.load()
+            key = plus_secrets.get(provider)
+            if not key:
+                raise plus.PlusError("provider-key")
+            if translate:
+                result = module.translate_markdown(provider, key, text, language)
+                return result.markdown, result.source_language
+            return module.explain_topic(provider, key, text, language), None
+
+        def done(result, error):
+            self._plus_busy = False
+            if self.get_application() is None:
+                return
+            if error is not None:
+                self._set_status(error_message(error))
+                if isinstance(error, plus.PlusError) and str(error) == "provider-key":
+                    self.action_preferences(show_plus=True)
+                else:
+                    self._alert(_("AI request failed"), error_message(error))
+                return
+            output, source = result
+            buffer = EditorBuffer()
+            buffer.load(output, None, "utf-8", None)
+            buffer.suggested_path = output_path
+            buffer.detect_language()
+            buffer.set_modified(True)
+            self.add_tab(buffer)
+            self._set_status(
+                _("Detected source language: {language}").format(language=source)
+                if source else _("Explanation ready.")
+            )
+
+        def confirmed(accept):
+            if not accept or self._plus_busy:
+                return
+            self._plus_busy = True
+            self._set_status(_("Waiting for {provider}…").format(provider=provider_label))
+            background(work, done)
+
+        self._confirm_async(
+            _("Translate Markdown") if translate else _("Explain Selection with AI"),
+            (_("Send this document directly to {provider}?") if translate
+             else _("Send the selected text directly to {provider}?")).format(provider=provider_label),
+            confirmed,
+            confirm_label=_("Translate") if translate else _("Explain"),
+            cancel_label=_("Cancel"),
+        )
+
     # ---------- markdown outline ----------
 
     def _schedule_outline(self, delay_ms: int = 300) -> None:
@@ -2424,6 +2525,9 @@ class EditorWindow(Gtk.ApplicationWindow):
         (_("Toggle Markdown Outline"), "win.toggle-outline"),
         (_("Export Markdown as HTML…"), "win.export-html"),
         (_("Export Markdown as PDF…"), "win.export-pdf"),
+        (_("Translate Markdown…"), "win.ai-translate"),
+        (_("Explain Selection with AI…"), "win.ai-explain"),
+        (_("Apedi Plus Settings…"), "win.plus-settings"),
         (_("Toggle Word Wrap"), "win.toggle-wrap"),
         (_("Toggle Line Numbers"), "win.toggle-line-numbers"),
         (_("Toggle Minimap"), "win.toggle-minimap"),
@@ -2553,7 +2657,7 @@ class EditorWindow(Gtk.ApplicationWindow):
             self, projects, list(self.settings.ignore_patterns), self.open_at,
         ).present()
 
-    def action_preferences(self, *_args: object) -> None:
+    def action_preferences(self, *_args: object, show_plus: bool = False) -> None:
         from .preferences import PreferencesDialog
 
         app = self.get_application()
@@ -2564,7 +2668,7 @@ class EditorWindow(Gtk.ApplicationWindow):
             else:
                 self.apply_settings(s)
 
-        dialog = PreferencesDialog(self, self.settings, on_changed)
+        dialog = PreferencesDialog(self, self.settings, on_changed, show_plus=show_plus)
         dialog.present()
 
     def apply_settings(self, settings: Settings) -> None:

@@ -18,6 +18,7 @@ class EditorBuffer(GtkSource.Buffer):
     def __init__(self) -> None:
         super().__init__()
         self._path: Path | None = None
+        self.suggested_path: Path | None = None
         self._encoding: str = "utf-8"
         self._mtime_at_load: float | None = None
         self.set_highlight_matching_brackets(True)
@@ -53,13 +54,13 @@ class EditorBuffer(GtkSource.Buffer):
 
     def display_name(self) -> str:
         if self._path is None:
-            return "Untitled"
+            return self.suggested_path.name if self.suggested_path else "Untitled"
         return self._path.name
 
     def detect_language(self) -> None:
         """Re-run language detection based on current path + content."""
         text = self.get_text(self.get_start_iter(), self.get_end_iter(), False)
-        lang = languages.language_for_path(self._path, text)
+        lang = languages.language_for_path(self._path or self.suggested_path, text)
         self.set_language(lang)
 
     def load(self, text: str, path: Path | None, encoding: str, mtime: float | None) -> None:
@@ -68,6 +69,7 @@ class EditorBuffer(GtkSource.Buffer):
         self.set_text(text)
         self.end_irreversible_action()
         self._path = path
+        self.suggested_path = None
         self._encoding = encoding
         self._mtime_at_load = mtime
         self.set_modified(False)

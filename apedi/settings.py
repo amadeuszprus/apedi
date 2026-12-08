@@ -76,6 +76,8 @@ class Settings:
     show_git_changes: bool = True
     auto_close_brackets: bool = True
     show_outline: bool = True
+    ai_provider: str = "openai"
+    ai_translation_language: str = "auto"
 
     @classmethod
     def load(cls, path: Path = CONFIG_PATH) -> "Settings":

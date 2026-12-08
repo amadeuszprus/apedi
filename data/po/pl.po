@@ -879,3 +879,168 @@ msgstr "Skopiowano plik {name}"
 
 msgid "Copied path {path}"
 msgstr "Skopiowano ścieżkę {path}"
+
+msgid "Apedi Plus"
+msgstr "Apedi Plus"
+
+msgid "Activate Apedi Plus to use AI."
+msgstr "Aktywuj Apedi Plus, aby korzystać z AI."
+
+msgid "Enter an active Apedi Plus license key."
+msgstr "Wpisz aktywny klucz licencji Apedi Plus."
+
+msgid "The Apedi server could not deliver the module. Try again."
+msgstr "Nie udało się pobrać modułu z serwera Apedi. Spróbuj ponownie."
+
+msgid "The module signature or package is invalid."
+msgstr "Podpis lub paczka modułu jest nieprawidłowa."
+
+msgid "This module is incompatible with your version of Apedi."
+msgstr "Moduł nie jest zgodny z tą wersją Apedi."
+
+msgid "Apedi could not access the installed module."
+msgstr "Apedi nie może uzyskać dostępu do modułu."
+
+msgid "The server offered an older module version."
+msgstr "Serwer udostępnia starszą wersję modułu."
+
+msgid "Add an API key for the selected provider in Apedi Plus settings."
+msgstr "Dodaj klucz API wybranego dostawcy w ustawieniach Apedi Plus."
+
+msgid "Apedi Plus could not complete the request."
+msgstr "Nie udało się wykonać żądania Apedi Plus."
+
+msgid "The provider rejected your API key or access to the model."
+msgstr "Dostawca odrzucił klucz API lub odmówił dostępu do modelu."
+
+msgid "The provider requires available API credit."
+msgstr "Dostawca wymaga środków na koncie API."
+
+msgid "The provider's API limit was reached."
+msgstr "Osiągnięto limit API dostawcy."
+
+msgid "Could not reach the AI provider."
+msgstr "Nie udało się połączyć z dostawcą AI."
+
+msgid "The model did not return a complete answer."
+msgstr "Model zwrócił niepełną odpowiedź."
+
+msgid "The model returned an unreadable answer."
+msgstr "Model zwrócił nieczytelną odpowiedź."
+
+msgid "The translated text changed the Markdown structure. Try again."
+msgstr "Tłumaczenie zmieniło strukturę Markdown. Spróbuj ponownie."
+
+msgid "There is no text to send."
+msgstr "Brak tekstu do wysłania."
+
+msgid "The provider could not process the request."
+msgstr "Dostawca nie mógł przetworzyć żądania."
+
+msgid "Apedi Plus license key"
+msgstr "Klucz licencji Apedi Plus"
+
+msgid "Activate and install"
+msgstr "Aktywuj i zainstaluj"
+
+msgid "AI provider"
+msgstr "Dostawca AI"
+
+msgid "Provider API key"
+msgstr "Klucz API dostawcy"
+
+msgid "Save key"
+msgstr "Zapisz klucz"
+
+msgid "Remove key"
+msgstr "Usuń klucz"
+
+msgid "My language"
+msgstr "Mój język"
+
+msgid "Translate into"
+msgstr "Język tłumaczenia"
+
+msgid "AI requests send the document or selection directly to your provider. Explanations use your interface language, or your system language when set to automatic."
+msgstr "Dokument lub zaznaczenie trafia bezpośrednio do wybranego dostawcy AI. Wyjaśnienia używają języka interfejsu. Przy ustawieniu automatycznym używają języka systemu."
+
+msgid "AI module installed · version {version}"
+msgstr "Moduł AI zainstalowany · wersja {version}"
+
+msgid "Activate Apedi Plus to install the AI module."
+msgstr "Aktywuj Apedi Plus, aby zainstalować moduł AI."
+
+msgid "Check for updates"
+msgstr "Sprawdź aktualizacje"
+
+msgid "Downloading the AI module…"
+msgstr "Pobieranie modułu AI…"
+
+msgid "The AI module is ready."
+msgstr "Moduł AI jest gotowy."
+
+msgid "The module is ready. The license key was kept for this session only."
+msgstr "Moduł jest gotowy. Klucz licencji jest dostępny do końca sesji."
+
+msgid "Enter a valid provider API key."
+msgstr "Wpisz prawidłowy klucz API dostawcy."
+
+msgid "The system keyring is unavailable. The key was kept for this session only."
+msgstr "Magazyn kluczy jest niedostępny. Klucz jest dostępny do końca sesji."
+
+msgid "Could not remove the key from the system keyring."
+msgstr "Nie udało się usunąć klucza z magazynu systemowego."
+
+msgid "API key saved."
+msgstr "Zapisano klucz API."
+
+msgid "API key removed."
+msgstr "Usunięto klucz API."
+
+msgid "Translate Markdown…"
+msgstr "Przetłumacz Markdown…"
+
+msgid "Explain Selection with AI…"
+msgstr "Wyjaśnij zaznaczenie z AI…"
+
+msgid "Apedi Plus Settings…"
+msgstr "Ustawienia Apedi Plus…"
+
+msgid "An AI request is already in progress."
+msgstr "Trwa przetwarzanie żądania AI."
+
+msgid "Open a Markdown document to translate it."
+msgstr "Otwórz dokument Markdown, aby go przetłumaczyć."
+
+msgid "Select a topic to explain."
+msgstr "Zaznacz zagadnienie do wyjaśnienia."
+
+msgid "AI request failed"
+msgstr "Żądanie AI nie powiodło się"
+
+msgid "Detected source language: {language}"
+msgstr "Wykryty język źródłowy: {language}"
+
+msgid "Explanation ready."
+msgstr "Wyjaśnienie jest gotowe."
+
+msgid "Waiting for {provider}…"
+msgstr "Oczekiwanie na odpowiedź od {provider}…"
+
+msgid "Translate Markdown"
+msgstr "Przetłumacz Markdown"
+
+msgid "Explain Selection with AI"
+msgstr "Wyjaśnij zaznaczenie z AI"
+
+msgid "Send this document directly to {provider}?"
+msgstr "Wysłać dokument bezpośrednio do {provider}?"
+
+msgid "Send the selected text directly to {provider}?"
+msgstr "Wysłać zaznaczony tekst bezpośrednio do {provider}?"
+
+msgid "Translate"
+msgstr "Przetłumacz"
+
+msgid "Explain"
+msgstr "Wyjaśnij"
