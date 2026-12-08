@@ -1006,44 +1006,71 @@ msgstr "Wyjaśnij zaznaczenie z AI…"
 msgid "Apedi Plus Settings…"
 msgstr "Ustawienia Apedi Plus…"
 
-msgid "An AI request is already in progress."
-msgstr "Trwa przetwarzanie żądania AI."
-
 msgid "Open a Markdown document to translate it."
 msgstr "Otwórz dokument Markdown, aby go przetłumaczyć."
 
 msgid "Select a topic to explain."
 msgstr "Zaznacz zagadnienie do wyjaśnienia."
 
-msgid "AI request failed"
-msgstr "Żądanie AI nie powiodło się"
-
-msgid "Detected source language: {language}"
-msgstr "Wykryty język źródłowy: {language}"
-
-msgid "Explanation ready."
-msgstr "Wyjaśnienie jest gotowe."
-
 msgid "Waiting for {provider}…"
 msgstr "Oczekiwanie na odpowiedź od {provider}…"
 
-msgid "Translate with AI"
-msgstr "Przetłumacz z AI"
-
-msgid "Explain Selection with AI"
-msgstr "Wyjaśnij zaznaczenie z AI"
-
-msgid "Send this document directly to {provider}?"
-msgstr "Wysłać dokument bezpośrednio do {provider}?"
-
-msgid "Send the selected text directly to {provider}?"
-msgstr "Wysłać zaznaczony tekst bezpośrednio do {provider}?"
-
-msgid "Translate"
-msgstr "Przetłumacz"
-
-msgid "Explain"
-msgstr "Wyjaśnij"
-
 msgid "Open Apedi Plus Settings"
 msgstr "Otwórz ustawienia Apedi Plus"
+
+msgid "Preview"
+msgstr "Podgląd"
+
+msgid "AI"
+msgstr "AI"
+
+msgid "Hide side panel"
+msgstr "Ukryj panel boczny"
+
+msgid "Show AI Panel"
+msgstr "Pokaż panel AI"
+
+msgid "Choose an AI action from the editor menu."
+msgstr "Wybierz akcję AI w menu edytora."
+
+msgid "Translation"
+msgstr "Tłumaczenie"
+
+msgid "Explanation"
+msgstr "Wyjaśnienie"
+
+msgid "Replace Selection"
+msgstr "Zastąp zaznaczenie"
+
+msgid "Save Translation As…"
+msgstr "Zapisz tłumaczenie jako…"
+
+msgid "Copy Markdown"
+msgstr "Kopiuj Markdown"
+
+msgid "Stop Waiting"
+msgstr "Przerwij oczekiwanie"
+
+msgid "{provider} · source language: {language}"
+msgstr "{provider} · język źródłowy: {language}"
+
+msgid "The selected text changed. You can still copy the translation."
+msgstr "Zaznaczony tekst się zmienił. Nadal możesz skopiować tłumaczenie."
+
+msgid "Stopped waiting for the response."
+msgstr "Przerwano oczekiwanie na odpowiedź."
+
+msgid "Copied to clipboard."
+msgstr "Skopiowano do schowka."
+
+msgid "Selection replaced."
+msgstr "Zastąpiono zaznaczenie."
+
+msgid "Translation saved."
+msgstr "Zapisano tłumaczenie."
+
+msgid "Could not save translation. {reason}"
+msgstr "Nie udało się zapisać tłumaczenia. {reason}"
+
+msgid "Choose a local file."
+msgstr "Wybierz plik lokalny."

@@ -96,6 +96,8 @@ class EditorTab(Gtk.Paned):
         self.set_shrink_end_child(False)
         self.preview: "Gtk.Widget | None" = None  # MarkdownPreview when created
         self.preview_visible: bool = False
+        self.ai_panel = None
+        self._side_pane = None
         self.on_open_path: Callable[[Path], None] | None = None
         self._sync_guard: bool = False  # re-entrancy guard for scroll sync
         self._split_ratio: float = clamp_split_ratio(settings.markdown_split_ratio)
@@ -115,7 +117,7 @@ class EditorTab(Gtk.Paned):
 
     def init_deferred_widgets(self) -> bool:
         self._deferred_widgets_ready = True
-        if self._show_minimap and not self.preview_visible:
+        if self._show_minimap and not self.side_pane_visible():
             self._ensure_minimap().set_visible(True)
         return False
 
@@ -137,6 +139,8 @@ class EditorTab(Gtk.Paned):
             self.buffer.disconnect(handler)
         self._buffer_handlers.clear()
         self._cancel_git_marks()
+        if self.ai_panel is not None:
+            self.ai_panel.reset()
         self.search_context.set_highlight(False)
         if self._monitor is not None:
             self._monitor.cancel()
@@ -304,8 +308,8 @@ class EditorTab(Gtk.Paned):
             # In a Markdown split the map consumes a disproportionate amount
             # of the already narrow source pane and makes wrapped prose nearly
             # unreadable. The preference still applies in normal editor mode.
-            self._minimap.set_visible(self._show_minimap and not self.preview_visible)
-        elif self._deferred_widgets_ready and self._show_minimap and not self.preview_visible:
+            self._minimap.set_visible(self._show_minimap and not self.side_pane_visible())
+        elif self._deferred_widgets_ready and self._show_minimap and not self.side_pane_visible():
             self._ensure_minimap().set_visible(True)
         css = Gtk.CssProvider()
         css.load_from_string(
@@ -320,6 +324,8 @@ class EditorTab(Gtk.Paned):
         self._preview_dark = theming.is_dark_scheme(s.color_scheme or "", self._scheme_variants())
         if self.preview is not None and hasattr(self.preview, "set_dark"):
             self.preview.set_dark(self._preview_dark)
+        if self.ai_panel is not None:
+            self.ai_panel.set_dark(self._preview_dark)
         self._change_renderer.set_dark(self._preview_dark)
         self._change_renderer.set_visible(s.show_git_changes)
         if self._git_marks_enabled != s.show_git_changes:
@@ -328,7 +334,7 @@ class EditorTab(Gtk.Paned):
         ratio = clamp_split_ratio(s.markdown_split_ratio)
         if ratio != self._split_ratio:
             self._split_ratio = ratio
-            if self.preview_visible:
+            if self.side_pane_visible():
                 self._request_split_ratio()
 
     @staticmethod
@@ -370,7 +376,7 @@ class EditorTab(Gtk.Paned):
         # once the sidebar claims its 240px — landing at ~2/3 instead of half.
         # The stored fraction is what's authoritative, so re-derive from it
         # whenever the width we computed against is no longer current.
-        stale = self.preview_visible and width != self._split_applied_width
+        stale = self.side_pane_visible() and width != self._split_applied_width
         if self._split_pending or stale:
             self._request_split_ratio()
 
@@ -381,7 +387,7 @@ class EditorTab(Gtk.Paned):
         resize keeps the ratio anyway) arrive during allocation — only the
         ones outside it are the user moving the handle.
         """
-        if self._allocating or not self.preview_visible:
+        if self._allocating or not self.side_pane_visible():
             return
         width = self.get_width()
         if width <= 0:
@@ -404,10 +410,73 @@ class EditorTab(Gtk.Paned):
         self.preview.set_dark(getattr(self, "_preview_dark", False))
         if self.on_open_path is not None:
             self.preview.on_open_path = self.on_open_path
-        self.set_end_child(self.preview)
-        self.preview.set_visible(False)
+        self._ensure_side_pane()
+        self._side_stack.add_titled(self.preview, "preview", _("Preview"))
         self._wire_scroll_sync()
         return self.preview
+
+    def _ensure_side_pane(self) -> None:
+        if self._side_pane is not None:
+            return
+        self._side_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
+        self._side_stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
+        self._side_stack.connect("notify::visible-child", self._sync_side_pane)
+        self._side_header = Gtk.Box(spacing=8, margin_top=6, margin_bottom=6,
+                                    margin_start=8, margin_end=8, visible=False)
+        self._side_header.add_css_class("toolbar")
+        self._side_switcher = Gtk.StackSwitcher(stack=self._side_stack, hexpand=True,
+                                                 halign=Gtk.Align.START)
+        self._side_header.append(self._side_switcher)
+        close = Gtk.Button.new_from_icon_name("window-close-symbolic")
+        close.set_tooltip_text(_("Hide side panel"))
+        close.connect("clicked", lambda *_: self._show_side_page(None))
+        self._side_header.append(close)
+        self._side_pane.append(self._side_header)
+        self._side_pane.append(self._side_stack)
+        self.set_end_child(self._side_pane)
+
+    def side_pane_visible(self) -> bool:
+        return self._side_pane is not None and self._side_pane.get_visible()
+
+    def _show_side_page(self, page: Gtk.Widget | None) -> None:
+        if self._side_pane is None:
+            return
+        if page is not None:
+            self._side_stack.set_visible_child(page)
+        self._side_pane.set_visible(page is not None)
+        self._sync_side_pane()
+        if page is None:
+            self.view.grab_focus()
+
+    def _sync_side_pane(self, *_args) -> None:
+        visible = self.side_pane_visible()
+        was_preview_visible = self.preview_visible
+        self.preview_visible = visible and self._side_stack.get_visible_child() is self.preview
+        if self._minimap is not None:
+            self._minimap.set_visible(self._show_minimap and not visible)
+        elif not visible and self._deferred_widgets_ready and self._show_minimap:
+            self._ensure_minimap().set_visible(True)
+        if self.preview_visible and not was_preview_visible:
+            self.bump_preview()
+            self.preview.flush()
+        if visible:
+            self._request_split_ratio()
+
+    def show_ai_panel(self, open_settings):
+        if self.ai_panel is None:
+            from .plus_panel import PlusPanel
+
+            if self.is_markdown():
+                self._ensure_preview()
+            self._ensure_side_pane()
+            self.ai_panel = PlusPanel(open_settings, self.view)
+            self._side_stack.add_titled(self.ai_panel, "ai", _("AI"))
+            self._side_header.set_visible(True)
+            self.connect_buffer("changed", lambda *_: self.ai_panel.refresh_selection())
+            self.ai_panel.show_message(_("AI"), _("Choose an AI action from the editor menu."))
+        self._side_switcher.set_visible(self.preview is not None)
+        self._show_side_page(self.ai_panel)
+        return self.ai_panel
 
     def _wire_scroll_sync(self) -> None:
         """Keep the source view and the preview scrolled to the same fraction."""
@@ -454,31 +523,17 @@ class EditorTab(Gtk.Paned):
             preview = self._ensure_preview()
             if preview is None:
                 return False
-            preview.set_visible(True)
-            self.preview_visible = True
-            if self._minimap is not None:
-                self._minimap.set_visible(False)
-            text = self.buffer.get_full_text()
-            path = self.buffer.path or self.buffer.suggested_path
-            base = path.parent if path else None
-            preview.update(text, base)
-            preview.flush()
-            self._request_split_ratio()
-            return True
-        if self.preview is not None:
-            self.preview.set_visible(False)
-        self.preview_visible = False
-        if self._minimap is not None:
-            self._minimap.set_visible(self._show_minimap)
-        elif self._deferred_widgets_ready and self._show_minimap:
-            self._ensure_minimap().set_visible(True)
+            self._side_switcher.set_visible(self.ai_panel is not None)
+            self._show_side_page(preview)
+        else:
+            self._show_side_page(None)
         return True
 
     def bump_preview(self) -> None:
         if not self.preview_visible or self.preview is None:
             return
         text = self.buffer.get_full_text()
-        path = self.buffer.path or self.buffer.suggested_path
+        path = self.buffer.path
         base = path.parent if path else None
         self.preview.update(text, base)
 
@@ -492,7 +547,6 @@ class EditorWindow(Gtk.ApplicationWindow):
         self._deferred_init_done = False
         self._projects_restored = False
         self._adding_tab = False
-        self._plus_busy = False
         self.set_title("Apedi")
         self._git = GitTracker()
         self._git.on_repo_changed = self._on_repo_changed
@@ -636,6 +690,7 @@ class EditorWindow(Gtk.ApplicationWindow):
         plus_menu = Gio.Menu()
         plus_menu.append(AI_SPARKLES + _("Translate with AI…"), "win.ai-translate")
         plus_menu.append(AI_SPARKLES + _("Explain Selection with AI…"), "win.ai-explain")
+        plus_menu.append(_("Show AI Panel"), "win.ai-panel")
         plus_menu.append(_("Apedi Plus Settings…"), "win.plus-settings")
         groups_section.append_submenu(_("Apedi Plus"), plus_menu)
         menu.append_section(None, groups_section)
@@ -720,14 +775,6 @@ class EditorWindow(Gtk.ApplicationWindow):
         self.vpaned.set_hexpand(True)
         self.vpaned.set_vexpand(True)
         vbox.append(self.vpaned)
-
-        self._ai_progress = Gtk.Box(spacing=8, margin_start=10, margin_end=10,
-                                    margin_top=6, margin_bottom=6, visible=False)
-        self._ai_spinner = Gtk.Spinner()
-        self._ai_progress_label = Gtk.Label(xalign=0, wrap=True)
-        self._ai_progress.append(self._ai_spinner)
-        self._ai_progress.append(self._ai_progress_label)
-        vbox.append(self._ai_progress)
 
         self.status_bar = Gtk.Statusbar()
         self.status_ctx = self.status_bar.get_context_id("main")
@@ -959,6 +1006,7 @@ class EditorWindow(Gtk.ApplicationWindow):
             ("command-palette", self.action_command_palette),
             ("preferences", self.action_preferences),
             ("plus-settings", lambda *_: self.action_preferences(show_plus=True)),
+            ("ai-panel", self.action_show_ai_panel),
             ("ai-translate", lambda *_: self._run_plus_action(translate=True)),
             ("ai-explain", lambda *_: self._run_plus_action(translate=False)),
             ("open-project", self.action_open_project),
@@ -1489,11 +1537,6 @@ class EditorWindow(Gtk.ApplicationWindow):
         dialog.set_title("Save As")
         if tab.buffer.path:
             dialog.set_initial_file(Gio.File.new_for_path(str(tab.buffer.path)))
-        elif tab.buffer.suggested_path:
-            target = tab.buffer.suggested_path
-            dialog.set_initial_name(target.name)
-            if target.is_absolute():
-                dialog.set_initial_folder(Gio.File.new_for_path(str(target.parent)))
         dialog.save(self, None, lambda d, r: self._on_save_as_response(tab, d, r))
 
     def _on_save_as_response(self, tab: EditorTab, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
@@ -2028,29 +2071,38 @@ class EditorWindow(Gtk.ApplicationWindow):
             return
         tab.set_preview_visible(not tab.preview_visible)
 
+    def action_show_ai_panel(self, *_args: object) -> None:
+        tab = self.current_tab()
+        if tab is not None:
+            tab.show_ai_panel(lambda: self.action_preferences(show_plus=True))
+
     def _run_plus_action(self, *, translate: bool, tab: EditorTab | None = None) -> None:
         from . import plus, plus_secrets
+        from .plus_panel import TranslationSelection
         from .plus_ui import LANGUAGES, background, error_message, user_language
 
-        title = _("Translate with AI") if translate else _("Explain Selection with AI")
-        if self._plus_busy:
-            self._alert(title, _("An AI request is already in progress."))
-            return
-        if plus.installed_version() is None:
-            self._offer_plus_settings(title, error_message(plus.PlusError("missing")))
-            return
         tab = tab if tab is not None else self.current_tab()
-        if tab is None or (translate and not tab.is_markdown()):
-            self._alert(title, _("Open a Markdown document to translate it.") if translate
-                        else _("Select a topic to explain."))
+        if tab is None:
             return
-        selection = tab.selected_text()
-        text = tab.buffer.get_full_text() if translate and not selection else selection
+        panel = tab.show_ai_panel(lambda: self.action_preferences(show_plus=True))
+        if panel.pending is not None:
+            return
+        title = _("Translation") if translate else _("Explanation")
+        if plus.installed_version() is None:
+            panel.show_message(title, error_message(plus.PlusError("missing")), settings=True)
+            return
+        if translate and not tab.is_markdown():
+            panel.show_message(title, _("Open a Markdown document to translate it."))
+            return
+        bounds = tab.buffer.get_selection_bounds()
+        text = tab.buffer.get_text(*bounds, False) if bounds else (
+            tab.buffer.get_full_text() if translate else ""
+        )
         if not text.strip():
-            self._alert(title, _("There is no text to send.") if translate
-                        else _("Select a topic to explain."))
+            panel.show_message(title, _("There is no text to send.") if translate
+                               else _("Select a topic to explain."))
             return
-        path = tab.buffer.path or tab.buffer.suggested_path
+        path = tab.buffer.path
         provider, provider_label, _env = next(
             (item for item in plus.PROVIDERS if item[0] == self.settings.ai_provider),
             plus.PROVIDERS[1],
@@ -2058,15 +2110,23 @@ class EditorWindow(Gtk.ApplicationWindow):
         language = user_language(self.settings)
         if translate and self.settings.ai_translation_language in LANGUAGES:
             language = self.settings.ai_translation_language
+        selection = None
+        save_path = None
         if translate:
-            name = Path(f"{path.stem if path else 'translation'}.{language}.md")
-            output_path = path.with_name(name.name) if path else name
-        else:
-            output_path = Path("explanation.md")
+            if bounds:
+                selection = TranslationSelection(tab.buffer, bounds, text)
+            else:
+                name = f"{path.stem if path else 'translation'}.{language}.md"
+                save_path = path.with_name(name) if path else Path(name)
+        request = panel.start(title, provider_label, selection, save_path)
 
         def work():
+            if request.is_set():
+                return None
             module = plus.load()
             key = plus_secrets.get(provider)
+            if request.is_set():
+                return None
             if not key:
                 raise plus.PlusError("provider-key")
             if translate:
@@ -2075,57 +2135,16 @@ class EditorWindow(Gtk.ApplicationWindow):
             return module.explain_topic(provider, key, text, language), None
 
         def done(result, error):
-            self._plus_busy = False
-            self._ai_spinner.stop()
-            self._ai_progress.set_visible(False)
-            if self.get_application() is None:
+            if panel.pending is not request or tab.get_root() is not self or self.get_application() is None:
                 return
             if error is not None:
-                if isinstance(error, plus.PlusError) and str(error) == "provider-key":
-                    self._offer_plus_settings(title, error_message(error))
-                else:
-                    self._alert(_("AI request failed"), error_message(error))
+                settings = isinstance(error, plus.PlusError) and str(error) in ("missing", "provider-key")
+                panel.show_message(title, error_message(error), settings=settings)
                 return
             output, source = result
-            buffer = EditorBuffer()
-            buffer.load(output, None, "utf-8", None)
-            buffer.suggested_path = output_path
-            buffer.detect_language()
-            buffer.set_modified(True)
-            self.add_tab(buffer)
-            self._set_status(
-                _("Detected source language: {language}").format(language=source)
-                if source else _("Explanation ready.")
-            )
+            panel.finish(output, source, provider_label, path.parent if path else None, tab._preview_dark)
 
-        def confirmed(accept):
-            if not accept or self._plus_busy:
-                return
-            self._plus_busy = True
-            message = _("Waiting for {provider}…").format(provider=provider_label)
-            self._ai_progress_label.set_text(message)
-            self._ai_spinner.start()
-            self._ai_progress.set_visible(True)
-            if hasattr(self._ai_progress_label, "announce"):
-                self._ai_progress_label.announce(message, Gtk.AccessibleAnnouncementPriority.MEDIUM)
-            background(work, done)
-
-        self._confirm_async(
-            title,
-            (_("Send the selected text directly to {provider}?") if selection
-             else _("Send this document directly to {provider}?")).format(provider=provider_label),
-            confirmed,
-            confirm_label=_("Translate") if translate else _("Explain"),
-            cancel_label=_("Cancel"),
-        )
-
-    def _offer_plus_settings(self, title: str, message: str) -> None:
-        def open_settings(accept):
-            if accept:
-                self.action_preferences(show_plus=True)
-
-        self._confirm_async(title, message, open_settings,
-                            confirm_label=_("Open Apedi Plus Settings"), cancel_label=_("Cancel"))
+        background(work, done)
 
     # ---------- markdown outline ----------
 
@@ -2210,7 +2229,7 @@ class EditorWindow(Gtk.ApplicationWindow):
     def _maybe_auto_preview(self, tab: "EditorTab") -> None:
         if not self.settings.markdown_preview_auto:
             return
-        if tab.preview_visible:
+        if tab.preview_visible or tab.ai_panel is not None:
             return
         if not tab.is_markdown():
             return
@@ -2568,6 +2587,7 @@ class EditorWindow(Gtk.ApplicationWindow):
         (_("Export Markdown as PDF…"), "win.export-pdf"),
         (AI_SPARKLES + _("Translate with AI…"), "win.ai-translate"),
         (AI_SPARKLES + _("Explain Selection with AI…"), "win.ai-explain"),
+        (_("Show AI Panel"), "win.ai-panel"),
         (_("Apedi Plus Settings…"), "win.plus-settings"),
         (_("Toggle Word Wrap"), "win.toggle-wrap"),
         (_("Toggle Line Numbers"), "win.toggle-line-numbers"),

@@ -10,7 +10,7 @@ from apedi import plus, plus_secrets
 from apedi.buffer import EditorBuffer
 from apedi.settings import Settings
 from apedi.window import AI_SPARKLES, EditorWindow
-from apedi import plus_ui
+from apedi import plus_panel, plus_ui
 from gi.repository import Gdk, Gio, Gtk
 
 
@@ -29,6 +29,7 @@ def application():
 def window(application, monkeypatch):
     win = EditorWindow(application, Settings(language="pl", ai_translation_language="en"))
     monkeypatch.setattr(plus, "installed_version", lambda: 1)
+    monkeypatch.setattr(win, "_draft_bump", lambda _tab: None)
     monkeypatch.setattr(builtins, "_", lambda text: text)
     yield win
     win.destroy()
@@ -52,81 +53,143 @@ def _context_ai_items(model):
     return items
 
 
-def test_context_explain_uses_full_selection_and_own_tab(window, monkeypatch):
+def _mock_provider(monkeypatch, *, explain=None, translate=None):
+    worker = SimpleNamespace(explain_topic=explain, translate_markdown=translate)
+    monkeypatch.setattr(plus, "load", lambda: worker)
+    monkeypatch.setattr(plus_secrets, "get", lambda _provider: "test-key")
+    monkeypatch.setattr(plus_ui, "background", lambda work, done: done(work(), None))
+
+
+def test_explanation_stays_with_its_source_view(window, monkeypatch):
     selected = "Pierwszy akapit.\n\n" + "Drugi akapit ma więcej słów. " * 18
     first = _add_document(window, "test.md", selected)
     other = _add_document(window, "other.md", "Inne zaznaczenie")
     first.buffer.select_range(first.buffer.get_start_iter(), first.buffer.get_end_iter())
     assert window.current_tab() is other
-    assert window._selected_text() == ""
-
     requests = []
-    worker = SimpleNamespace(explain_topic=lambda *args: requests.append(args) or "Wyjaśnienie")
-    monkeypatch.setattr(plus, "load", lambda: worker)
-    monkeypatch.setattr(plus_secrets, "get", lambda _provider: "test-key")
-    monkeypatch.setattr(window, "_confirm_async", lambda _title, _detail, confirm, **_: confirm(True))
 
-    def background(work, done):
-        assert window._ai_progress.get_visible()
-        assert window._ai_spinner.get_spinning()
-        window._update_status()
-        assert window._ai_progress.get_visible()
-        done(work(), None)
+    def explain(*args):
+        requests.append(args)
+        assert first.ai_panel.spinner.get_spinning()
+        return "**Wyjaśnienie**"
 
-    monkeypatch.setattr(plus_ui, "background", background)
+    _mock_provider(monkeypatch, explain=explain)
+    monkeypatch.setattr(window, "_confirm_async", lambda *a, **k: pytest.fail("Unexpected confirmation"))
+
     assert first.view.activate_action("tab-ai.explain", None)
     assert requests == [("openai", "test-key", selected, "pl")]
-    assert window.current_tab().buffer.get_full_text() == "Wyjaśnienie"
-    assert not window._ai_progress.get_visible()
+    assert window.current_tab() is other
+    assert len(window.all_tabs()) == 2
+    assert first.ai_panel.result == "**Wyjaśnienie**"
+    assert not first.ai_panel.spinner.get_spinning()
+    assert first.ai_panel.pending is None
+    assert not first.ai_panel.save.get_parent().get_visible()
+    first.ai_panel.copy.emit("clicked")
+    assert first.ai_panel.message.get_text() == "Copied to clipboard."
+    assert first.set_preview_visible(True)
+    assert first.preview_visible
+    first.set_preview_visible(False)
+    assert not first.side_pane_visible()
+    first.show_ai_panel(lambda: None)
+    assert first.ai_panel.result == "**Wyjaśnienie**"
+    assert first.side_pane_visible()
+    assert not first.preview_visible
 
 
-def test_markdown_context_translation_and_explanation_share_sparkles(window, monkeypatch):
+def test_selected_translation_replaces_original_range_and_can_be_undone(window, monkeypatch):
     prefix = "Akapit do tłumaczenia."
-    tab = _add_document(window, "translation.md", f"{prefix}\n\nDalsza część.")
-    items = _context_ai_items(tab.view.get_extra_menu())
-    assert set(items) == {"tab-ai.translate"}
+    full = f"{prefix}\n\nDalsza część."
+    tab = _add_document(window, "translation.md", full)
+    assert set(_context_ai_items(tab.view.get_extra_menu())) == {"tab-ai.translate"}
     tab.buffer.select_range(tab.buffer.get_start_iter(), tab.buffer.get_iter_at_offset(len(prefix)))
     items = _context_ai_items(tab.view.get_extra_menu())
     assert set(items) == {"tab-ai.translate", "tab-ai.explain"}
     assert all(label.startswith(AI_SPARKLES) for label in items.values())
 
-    prompts = []
-    monkeypatch.setattr(window, "_confirm_async", lambda title, detail, *_args, **_: prompts.append((title, detail)))
+    def translate(provider, key, text, language):
+        assert (provider, text, language) == ("openai", prefix, "en")
+        return SimpleNamespace(markdown="Translated.", source_language="pl")
+
+    _mock_provider(monkeypatch, translate=translate)
     assert tab.view.activate_action("tab-ai.translate", None)
-    assert prompts == [("Translate with AI", "Send the selected text directly to OpenAI?")]
-    tab.buffer.place_cursor(tab.buffer.get_start_iter())
-    assert tab.view.activate_action("tab-ai.translate", None)
-    assert prompts[-1][1] == "Send this document directly to OpenAI?"
+    tab.buffer.place_cursor(tab.buffer.get_end_iter())
+    tab.ai_panel.replace.emit("clicked")
+    assert tab.buffer.get_full_text() == "Translated.\n\nDalsza część."
+    assert len(window.all_tabs()) == 1
+    tab.buffer.undo()
+    assert tab.buffer.get_full_text() == full
 
 
-def test_explain_shows_missing_selection_and_missing_key(window, monkeypatch):
+def test_edited_source_blocks_replacement_and_keeps_translation(window, monkeypatch):
+    tab = _add_document(window, "translation.md", "Source text")
+    tab.buffer.select_range(*tab.buffer.get_bounds())
+    _mock_provider(monkeypatch, translate=lambda *_: SimpleNamespace(markdown="Result", source_language="en"))
+    assert tab.view.activate_action("tab-ai.translate", None)
+    tab.buffer.insert(tab.buffer.get_iter_at_offset(3), "edited ")
+    panel = tab.ai_panel
+    assert not panel.replace.get_sensitive()
+    panel.replace.emit("clicked")
+    assert panel.result == "Result"
+    assert panel.copy.get_parent().get_visible()
+    assert tab.buffer.get_full_text() == "Souedited rce text"
+
+
+def test_full_translation_is_written_only_by_save_action(window, monkeypatch, tmp_path):
+    source = tmp_path / "source.md"
+    source.write_text("# Dokument")
+    tab = _add_document(window, source, source.read_text())
+    target = tmp_path / "source.en.md"
+    _mock_provider(monkeypatch, translate=lambda *_: SimpleNamespace(markdown="# Document", source_language="pl"))
+
+    class FileDialog:
+        def __init__(self, *, title):
+            pass
+
+        def set_initial_name(self, name):
+            assert name == target.name
+
+        def set_initial_folder(self, folder):
+            assert folder.get_path() == str(tmp_path)
+
+        def save(self, parent, cancellable, callback):
+            callback(self, None)
+
+        def save_finish(self, result):
+            return Gio.File.new_for_path(str(target))
+
+    assert tab.view.activate_action("tab-ai.translate", None)
+    assert not target.exists()
+    assert len(window.all_tabs()) == 1
+    assert not tab.ai_panel.replace.get_parent().get_visible()
+    assert tab.ai_panel.save.get_parent().get_visible()
+    monkeypatch.setattr(plus_panel.Gtk, "FileDialog", FileDialog)
+    tab.ai_panel.save.emit("clicked")
+    assert target.read_text() == "# Document"
+    assert source.read_text() == "# Dokument"
+
+
+def test_missing_key_and_cancel_stay_in_the_panel(window, monkeypatch):
     tab = _add_document(window, "test.md", "A topic")
-    alerts = []
-    monkeypatch.setattr(window, "_alert", lambda title, detail: alerts.append((title, detail)))
     window.lookup_action("ai-explain").activate(None)
-    assert alerts == [("Explain Selection with AI", "Select a topic to explain.")]
-
-    tab.buffer.select_range(tab.buffer.get_start_iter(), tab.buffer.get_end_iter())
+    assert tab.ai_panel.status.get_text() == "Select a topic to explain."
+    tab.buffer.select_range(*tab.buffer.get_bounds())
     monkeypatch.setattr(plus, "load", lambda: object())
     monkeypatch.setattr(plus_secrets, "get", lambda _provider: "")
-    prompts = []
+    work_items = []
+    monkeypatch.setattr(plus_ui, "background", lambda work, done: work_items.append((work, done)))
 
-    def prompt(title, detail, confirm, **buttons):
-        prompts.append((title, detail, buttons["confirm_label"]))
-        if buttons["confirm_label"] == "Explain":
-            confirm(True)
-
-    def background(work, done):
-        with pytest.raises(plus.PlusError) as error:
-            work()
-        done(None, error.value)
-
-    monkeypatch.setattr(window, "_confirm_async", prompt)
-    monkeypatch.setattr(plus_ui, "background", background)
     window.lookup_action("ai-explain").activate(None)
-    assert prompts[-1] == (
-        "Explain Selection with AI",
-        "Add an API key for the selected provider in Apedi Plus settings.",
-        "Open Apedi Plus Settings",
-    )
-    assert not window._ai_progress.get_visible()
+    work, done = work_items.pop()
+    with pytest.raises(plus.PlusError) as error:
+        work()
+    done(None, error.value)
+    assert tab.ai_panel.status.get_text() == "Add an API key for the selected provider in Apedi Plus settings."
+    assert tab.ai_panel.settings.get_parent().get_visible()
+
+    window.lookup_action("ai-explain").activate(None)
+    work, done = work_items.pop()
+    tab.ai_panel.cancel.emit("clicked")
+    done(("Late result", None), None)
+    assert tab.ai_panel.result is None
+    assert tab.ai_panel.pending is None
+    assert tab.ai_panel.status.get_text() == "Stopped waiting for the response."
